@@ -158,7 +158,7 @@ def test_rule_modules_import_no_new_rule_modules():
 # Macro bodies re-dispatch their blocks in rules_macro_call, guarded by
 # repeated `proc_name not in {...}` sets. A PROC kind dispatched at top level
 # but missing there degrades to evidence-only inside macros.
-_TOP_LEVEL_ONLY_PROCS = {"export"}  # baseline gap
+_TOP_LEVEL_ONLY_PROCS = {"export"}  # baseline gap; may only shrink (CI ratchet)
 
 
 def test_macro_bodies_support_the_top_level_proc_kinds():
@@ -255,7 +255,8 @@ def test_graph_context_carries_no_new_state():
 
 # --- Test-suite conventions --------------------------------------------------
 
-# Baseline gaps: covered only through run_pipeline tests today.
+# Baseline gaps: covered only through run_pipeline tests today. Gap list:
+# it may only shrink (CI ratchet).
 _RULES_WITHOUT_DIRECT_TEST = {"rules_external_file", "rules_inactive"}
 
 
@@ -270,15 +271,32 @@ def test_every_rule_module_has_a_direct_test():
     assert not missing, f"add tests/test_*.py importing: {sorted(missing)}"
 
 
-# Baseline: these use pytest-only fixtures and cannot run standalone.
-_NOT_STANDALONE = {"test_cli_queries.py", "test_graph_queries.py"}
+# Baseline gap list (may only shrink; CI ratchet). The first two have no
+# entry point; the next three call fixture-taking tests from demo();
+# test_macro_contracts needs a private fixture excluded from the repo.
+_NOT_STANDALONE = {
+    "test_cli_queries.py", "test_graph_queries.py", "test_cli_validate.py",
+    "test_manifest.py", "test_run_pipeline.py", "test_macro_contracts.py",
+}
 
 
 def test_every_test_file_runs_standalone():
-    missing = [p.name for p in sorted(TESTS.glob("test_*.py"))
-               if p.name not in _NOT_STANDALONE
-               and "__name__ == \"__main__\"" not in p.read_text(encoding="utf-8")]
-    assert not missing, f"add an `if __name__ == \"__main__\":` entry point: {missing}"
+    import os
+    import subprocess
+
+    env = dict(os.environ, PYTHONPATH=str(ROOT / "src"))
+    bad = []
+    for path in sorted(TESTS.glob("test_*.py")):
+        if path.name in _NOT_STANDALONE or path.name == Path(__file__).name:
+            continue
+        if "__name__ == \"__main__\"" not in path.read_text(encoding="utf-8"):
+            bad.append(f"{path.name}: no `if __name__ == \"__main__\":` entry point")
+            continue
+        r = subprocess.run([sys.executable, str(path)], cwd=ROOT, env=env,
+                           capture_output=True, text=True, timeout=300)
+        if r.returncode:
+            bad.append(f"{path.name}: exit {r.returncode}: {r.stderr.strip().splitlines()[-1:]}")
+    assert not bad, "`python tests/<file>.py` must work:\n" + "\n".join(bad)
 
 
 if __name__ == "__main__":
