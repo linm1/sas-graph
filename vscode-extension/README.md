@@ -69,8 +69,6 @@ Once the graph loads:
 
 ## Development
 
-For detailed developer setup, TDD workflow, architecture documentation, and contributing guidelines, see `.claude/CLAUDE.md` in this directory (not packaged in the VSIX — source checkout only).
-
 Quick start for developers:
 
 ```bash

@@ -1,0 +1,80 @@
+diff --git a/vscode-extension/README.md b/vscode-extension/README.md
+index 3d67531..4052c27 100644
+--- a/vscode-extension/README.md
++++ b/vscode-extension/README.md
+@@ -51,7 +51,7 @@ If auto-detect doesn't work or you want to load a specific graph:
+ Once the graph loads:
+ 
+ - **Click a node** — Jump to its source statement in the editor
+-- **Search** — Type in the search box (top of the webview) to filter nodes by name or type
++- **Search** — Type in the search box (top of the webview) to filter nodes by name or type. Add `type:<NodeType>` (e.g. `type:UnknownDataset`) to restrict matches to nodes of exactly that type; other text still matches name or type
+ - **Filter by library** — Use the library dropdown to show only specific node types (e.g., PROC, DATA, MACRO)
+ - **Zoom & pan** — Mouse wheel to zoom; drag with mouse to pan
+ - **Hover** — See node details (ID, type, source file and line number)
+diff --git a/vscode-extension/src/searchPredicate.js b/vscode-extension/src/searchPredicate.js
+index 004534f..a336514 100644
+--- a/vscode-extension/src/searchPredicate.js
++++ b/vscode-extension/src/searchPredicate.js
+@@ -12,9 +12,21 @@
+  * @returns {boolean}
+  */
+ function matchesSearch(query, node) {
+-  const q = query.toLowerCase();
+-  const label = String(node.label ?? "").toLowerCase();
++  let q = query.toLowerCase();
+   const group = String(node.group ?? "").toLowerCase();
++  // `type:<NodeType>` tokens require an exact (case-insensitive) type match.
++  // Any remaining text matches label or type by substring, as before.
++  const types = [];
++  const rest = q.replace(/(^|\s)type:(\S+)/g, (_m, _lead, t) => {
++    types.push(t);
++    return " ";
++  });
++  if (types.length > 0) {
++    if (!types.every((t) => t === group)) return false;
++    q = rest.replace(/\s+/g, " ").trim();
++    if (q === "") return true;
++  }
++  const label = String(node.label ?? "").toLowerCase();
+   return label.includes(q) || group.includes(q);
+ }
+ 
+diff --git a/vscode-extension/test/searchPredicate.test.js b/vscode-extension/test/searchPredicate.test.js
+index f252883..71f318d 100644
+--- a/vscode-extension/test/searchPredicate.test.js
++++ b/vscode-extension/test/searchPredicate.test.js
+@@ -48,6 +48,34 @@ test("match is case-insensitive", () => {
+   assert.ok(matchesSearch("macrocall", { label: "%gm_derive", group: "MacroCall" }));
+ });
+ 
++test("type: token restricts to exact type, case-insensitive", () => {
++  const unk = { label: "work.x", group: "UnknownDataset" };
++  const ds = { label: "work.y", group: "Dataset" };
++  assert.ok(matchesSearch("type:UnknownDataset", unk));
++  assert.ok(matchesSearch("TYPE:unknowndataset", unk));
++  assert.ok(!matchesSearch("type:UnknownDataset", ds));
++  // exact, not substring
++  assert.ok(!matchesSearch("type:Dataset", unk));
++  assert.ok(matchesSearch("type:Dataset", ds));
++});
++
++test("type: token combines with free text on label or type", () => {
++  const a = { label: "work.sales", group: "Dataset" };
++  const b = { label: "work.other", group: "Dataset" };
++  assert.ok(matchesSearch("sales type:Dataset", a));
++  assert.ok(matchesSearch("type:Dataset sales", a));
++  assert.ok(!matchesSearch("sales type:Dataset", b));
++  assert.ok(!matchesSearch("sales type:Macro", a));
++  assert.ok(matchesSearch("data type:Dataset", b), "free text still matches type");
++});
++
++test("type: handling edge cases", () => {
++  const n = { label: "type:odd", group: "Dataset" };
++  assert.ok(matchesSearch("type:", n), "bare 'type:' is plain text");
++  assert.ok(!matchesSearch("subtype:Dataset", n), "mid-word is not a token");
++  assert.ok(!matchesSearch("type:A type:B", n));
++});
++
+ function demo() {
+   const { nodes } = loadRenderModel();
+   const hits = nodes.filter((n) => matchesSearch("macro", n));

@@ -1,4 +1,4 @@
-// Checks that replace prose rules formerly in vscode-extension/.claude/CLAUDE.md.
+// Mechanical extension rules, enforced here instead of written as agent instructions.
 "use strict";
 
 const test = require("node:test");

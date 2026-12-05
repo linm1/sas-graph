@@ -12,7 +12,7 @@ import subprocess
 import sys
 
 PATH = "tests/test_repo_invariants.py"
-GAPS = ("_TOP_LEVEL_ONLY_PROCS", "_RULES_WITHOUT_DIRECT_TEST", "_NOT_STANDALONE")
+GAPS = ("_TOP_LEVEL_ONLY_PROCS", "_SILENT_ON_BARE_PROC", "_RULES_WITHOUT_DIRECT_TEST", "_NOT_STANDALONE")
 EXCEPTIONS = ("_ALLOWED_RULE_IMPORTS", "_ALLOWED_RULE_ID_PREFIXES", "_PRE_GRAPH_FINDING_MINTERS",
               "_ALLOWED_EVIDENCE_ASSIGNERS", "_GRAPH_CONTEXT_FIELDS")
 
@@ -39,7 +39,9 @@ def main(base):
     old, new = lists(shown.stdout), lists(open(PATH, encoding="utf-8").read())
     failed = False
     for name in GAPS + EXCEPTIONS:
-        grown = new.get(name, set()) - old.get(name, set())
+        if name not in old:  # a list introduced in this change sets its baseline
+            continue
+        grown = new.get(name, set()) - old[name]
         if not grown:
             continue
         if name in GAPS:

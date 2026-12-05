@@ -1,6 +1,5 @@
-"""Repository invariants that used to live only as prose in CLAUDE.md / ADRs.
+"""Repository invariants, enforced here instead of written as agent instructions.
 
-Each test replaces one instruction an agent previously had to read and obey.
 Allowlists record the baseline as found; they are ratchets: shrinking one is
 always fine, growing one is a deliberate design decision for review, never a
 fix for a red test.
@@ -30,7 +29,9 @@ def _rule_modules():
     return sorted(p.stem for p in SRC.glob("rules_*.py"))
 
 
-# --- ADR 0001: the runtime core stays Python 3.8 compatible --------------
+# --- The runtime core stays Python 3.8 compatible --------------------------
+# The company SAS server is the deployment floor. Optional parser adapters may
+# need newer Pythons or native wheels, but never as core requirements.
 
 # Names whose use needs Python >= 3.9 at runtime. `ast.parse(feature_version=)`
 # catches syntax only; these catch the common API slips. CI also runs 3.8.
@@ -72,10 +73,12 @@ def _py38_violations(path):
 
 def test_core_and_tests_are_python38_compatible():
     bad = [v for p in _py_files(SRC, TESTS) for v in _py38_violations(p)]
-    assert not bad, "Python >= 3.9 constructs in a 3.8 core (ADR 0001):\n" + "\n".join(bad)
+    assert not bad, "Python >= 3.9 constructs in a 3.8 core:\n" + "\n".join(bad)
 
 
-# --- ADR 0001/0002: one runtime dependency, no graph database ------------
+# --- One runtime dependency, no graph database -----------------------------
+# graph.json is the public contract for the CLI, the VS Code extension and LM
+# tools; consumers may index it in memory, but the core needs no graph DB.
 
 def _is_stdlib(top):
     if top in sys.builtin_module_names:
@@ -102,7 +105,7 @@ def test_core_imports_only_stdlib_and_pyyaml():
                 continue
             bad += [f"{path.name}:{node.lineno} {t}" for t in tops
                     if t not in ("yaml", "sas_graph") and not _is_stdlib(t)]
-    assert not bad, "third-party import in the core (ADR 0001/0002):\n" + "\n".join(bad)
+    assert not bad, "third-party import in the core:\n" + "\n".join(bad)
 
 
 def test_declared_runtime_dependencies_are_only_pyyaml():
@@ -171,6 +174,38 @@ def test_macro_bodies_support_the_top_level_proc_kinds():
     assert top - guards[0] == _TOP_LEVEL_ONLY_PROCS, (
         f"wire into rules_macro_call (dispatch + every guard): {sorted(top - guards[0] - _TOP_LEVEL_ONLY_PROCS)}"
     )
+
+
+# "Expose unknowns": a dispatched PROC with no dataset option (SAS falls back
+# to _LAST_ or errors) must leave a step or a finding, never vanish.
+_SILENT_ON_BARE_PROC = {"sort", "import", "export"}  # baseline gap; may only shrink (CI ratchet)
+
+
+def test_bare_dispatched_procs_are_never_silently_dropped():
+    import json
+    import tempfile
+
+    from sas_graph.cli import main
+
+    pipeline = (SRC / "run_pipeline.py").read_text(encoding="utf-8")
+    silent = set()
+    for proc in sorted(set(re.findall(r'proc_name == "(\w+)"', pipeline))):
+        with tempfile.TemporaryDirectory() as tmp:
+            t = Path(tmp)
+            (t / "setup.sas").write_text("", encoding="utf-8")
+            end = "quit" if proc == "sql" else "run"
+            (t / "main.sas").write_text(f"proc {proc};\n{end};\n", encoding="utf-8")
+            (t / "project.yaml").write_text(
+                "main_program: main.sas\nsetup_file: setup.sas\nallowed_roots:\n  - .\noutput_dir: out\n",
+                encoding="utf-8")
+            main(["run", "--config", str(t / "project.yaml")])
+            g = json.loads(next(t.glob("out/runs/*/graph.json")).read_text(encoding="utf-8"))
+        steps = [n for n in g["nodes"] if n["type"] in ("Step", "SqlBlock")]
+        if not steps and not g["findings"]:
+            silent.add(proc)
+    assert silent == _SILENT_ON_BARE_PROC, (
+        f"newly silent: {sorted(silent - _SILENT_ON_BARE_PROC)}; "
+        f"fixed (shrink the gap list): {sorted(_SILENT_ON_BARE_PROC - silent)}")
 
 
 # --- Id minting and evidence go through GraphContext -----------------------
