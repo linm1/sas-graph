@@ -1,7 +1,7 @@
 """`sas-graph validate` end to end (dev plan sections 20, 21 Phase 1).
 
 Exit codes are the contract a CI job depends on, so they get their own checks:
-0 clean, 1 validation FAILED, 2 not-yet-built.
+0 clean, 1 validation/run FAILED, 2 argparse usage error.
 """
 
 import json
@@ -43,6 +43,13 @@ def _project(tmp, main_program="adae.sas", output_dir="graph_runs"):
 def test_clean_config_exits_zero():
     with tempfile.TemporaryDirectory() as tmp:
         assert main(["validate", "--config", str(_project(tmp))]) == 0
+
+
+def test_usage_error_exits_two():
+    for argv in ([], ["no-such-command"], ["validate"]):
+        with pytest.raises(SystemExit) as exc:
+            main(argv)
+        assert exc.value.code == 2, argv
 
 
 def test_failed_config_exits_one():
