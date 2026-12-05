@@ -1,0 +1,72 @@
+diff --git a/vscode-extension/src/searchPredicate.js b/vscode-extension/src/searchPredicate.js
+index 004534f..3ec3a6a 100644
+--- a/vscode-extension/src/searchPredicate.js
++++ b/vscode-extension/src/searchPredicate.js
+@@ -6,16 +6,31 @@
+ // OR `group` (vis-network's field carrying the node's type, from ticket
+ // 02's conversion) — per specify-search-behavior.
+ 
++const TYPE_TOKEN = /(^|\s)type:(\S+)/gi;
++
+ /**
++ * A `type:<NodeType>` token restricts matches to nodes whose type (`group`)
++ * equals it exactly, case-insensitive. Remaining text matches label or type
++ * as a substring. Queries without a `type:` token behave as plain search.
++ *
+  * @param {string} query - already trimmed; caller decides what "empty" means
+  * @param {{ label: string, group: string }} node - render-model node
+  * @returns {boolean}
+  */
+ function matchesSearch(query, node) {
+-  const q = query.toLowerCase();
+-  const label = String(node.label ?? "").toLowerCase();
+   const group = String(node.group ?? "").toLowerCase();
+-  return label.includes(q) || group.includes(q);
++  const types = [];
++  const rest = query
++    .replace(TYPE_TOKEN, (_m, _lead, value) => {
++      types.push(value.toLowerCase());
++      return " ";
++    })
++    .trim()
++    .toLowerCase();
++  if (types.some((t) => t !== group)) return false;
++  if (types.length > 0 && rest === "") return true;
++  const label = String(node.label ?? "").toLowerCase();
++  return label.includes(rest) || group.includes(rest);
+ }
+ 
+ // Dual environment: `require`d by node --test and the extension host, and
+diff --git a/vscode-extension/test/searchPredicate.test.js b/vscode-extension/test/searchPredicate.test.js
+index f252883..7ca759f 100644
+--- a/vscode-extension/test/searchPredicate.test.js
++++ b/vscode-extension/test/searchPredicate.test.js
+@@ -48,6 +48,28 @@ test("match is case-insensitive", () => {
+   assert.ok(matchesSearch("macrocall", { label: "%gm_derive", group: "MacroCall" }));
+ });
+ 
++test("type: token restricts to exact type, case-insensitive", () => {
++  const u = { label: "foo", group: "UnknownDataset" };
++  assert.ok(matchesSearch("type:UnknownDataset", u));
++  assert.ok(matchesSearch("TYPE:unknowndataset", u));
++  assert.ok(!matchesSearch("type:Dataset", u), "exact, not substring");
++  assert.ok(!matchesSearch("type:Dataset", { label: "x", group: "UnknownDataset" }));
++  assert.ok(matchesSearch("type:Dataset", { label: "x", group: "Dataset" }));
++});
++
++test("type: token combines with free text on label or type", () => {
++  const u = { label: "adam.adsl", group: "UnknownDataset" };
++  assert.ok(matchesSearch("type:UnknownDataset adsl", u));
++  assert.ok(matchesSearch("adsl type:unknowndataset", u));
++  assert.ok(!matchesSearch("type:UnknownDataset zzz", u));
++  assert.ok(!matchesSearch("adsl type:Dataset", u));
++});
++
++test("plain queries containing 'type' text are unchanged", () => {
++  assert.ok(matchesSearch("type", { label: "x", group: "DataType" }));
++  assert.ok(matchesSearch("mytype:x", { label: "mytype:x", group: "Dataset" }));
++});
++
+ function demo() {
+   const { nodes } = loadRenderModel();
+   const hits = nodes.filter((n) => matchesSearch("macro", n));

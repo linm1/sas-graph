@@ -421,8 +421,8 @@ def _literal_value(text):
 def _mask_quoted(text):
     """Blank out quoted-string contents so identifier extraction never reads
     a literal's text as a variable name (mirrors `rules_proc_sql._mask_quoted`
-    -- duplicated, not imported: rule modules never depend on each other,
-    CLAUDE.md's rule-module isolation)."""
+    -- duplicated, not imported: new cross-rule imports fail
+    tests/test_repo_invariants.py)."""
     masked = list(text)
     index = 0
     while index < len(text):

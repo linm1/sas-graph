@@ -9,6 +9,8 @@ jobs:
     runs-on: ubuntu-22.04
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
 
       - uses: actions/setup-python@v5
         with:
@@ -25,6 +27,9 @@ jobs:
 
       - name: Run test suite
         run: python -m pytest tests -q
+
+      - name: Invariant allowlists only shrink (gap lists) or warn (exceptions)
+        run: python .github/scripts/allowlist_ratchet.py "${{ github.event_name == 'pull_request' && format('origin/{0}', github.base_ref) || github.event.before }}"
 
       - name: CLI smoke check (synthetic multi-program fixture)
         run: python .github/scripts/cli_smoke_check.py

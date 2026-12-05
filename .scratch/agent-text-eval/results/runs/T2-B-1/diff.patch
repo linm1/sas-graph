@@ -1,0 +1,81 @@
+diff --git a/vscode-extension/README.md b/vscode-extension/README.md
+index 3d67531..4b3d44b 100644
+--- a/vscode-extension/README.md
++++ b/vscode-extension/README.md
+@@ -51,7 +51,7 @@ If auto-detect doesn't work or you want to load a specific graph:
+ Once the graph loads:
+ 
+ - **Click a node** — Jump to its source statement in the editor
+-- **Search** — Type in the search box (top of the webview) to filter nodes by name or type
++- **Search** — Type in the search box (top of the webview) to filter nodes by name or type. Add `type:<NodeType>` (e.g. `type:UnknownDataset`) to restrict matches to nodes of exactly that type, case-insensitive; it can be combined with other text
+ - **Filter by library** — Use the library dropdown to show only specific node types (e.g., PROC, DATA, MACRO)
+ - **Zoom & pan** — Mouse wheel to zoom; drag with mouse to pan
+ - **Hover** — See node details (ID, type, source file and line number)
+diff --git a/vscode-extension/src/searchPredicate.js b/vscode-extension/src/searchPredicate.js
+index 004534f..42f497f 100644
+--- a/vscode-extension/src/searchPredicate.js
++++ b/vscode-extension/src/searchPredicate.js
+@@ -12,10 +12,23 @@
+  * @returns {boolean}
+  */
+ function matchesSearch(query, node) {
+-  const q = query.toLowerCase();
++  // `type:<NodeType>` tokens restrict to nodes of exactly that type
++  // (case-insensitive). Several tokens are alternatives (any one may match).
++  // Remaining text keeps the label-or-type substring behavior. A bare
++  // `type:` with no value is not a token and is searched as plain text.
++  const types = [];
++  const rest = query
++    .replace(/(^|\s)type:(\S+)/gi, (_m, lead, value) => {
++      types.push(value.toLowerCase());
++      return lead;
++    })
++    .trim()
++    .toLowerCase();
+   const label = String(node.label ?? "").toLowerCase();
+   const group = String(node.group ?? "").toLowerCase();
+-  return label.includes(q) || group.includes(q);
++  if (types.length > 0 && !types.includes(group)) return false;
++  if (types.length > 0 && rest === "") return true;
++  return label.includes(rest) || group.includes(rest);
+ }
+ 
+ // Dual environment: `require`d by node --test and the extension host, and
+diff --git a/vscode-extension/test/searchPredicate.test.js b/vscode-extension/test/searchPredicate.test.js
+index f252883..b855a8d 100644
+--- a/vscode-extension/test/searchPredicate.test.js
++++ b/vscode-extension/test/searchPredicate.test.js
+@@ -48,6 +48,33 @@ test("match is case-insensitive", () => {
+   assert.ok(matchesSearch("macrocall", { label: "%gm_derive", group: "MacroCall" }));
+ });
+ 
++test("type: token restricts to exact type, case-insensitive", () => {
++  const ud = { label: "work.x", group: "UnknownDataset" };
++  const d = { label: "work.y", group: "Dataset" };
++  assert.ok(matchesSearch("type:UnknownDataset", ud));
++  assert.ok(matchesSearch("TYPE:unknowndataset", ud));
++  assert.ok(!matchesSearch("type:UnknownDataset", d));
++  // exact, not substring
++  assert.ok(!matchesSearch("type:Dataset", ud));
++  assert.ok(matchesSearch("type:Dataset", d));
++});
++
++test("type: token combines with free text on label or type", () => {
++  const ud = { label: "work.x", group: "UnknownDataset" };
++  const ud2 = { label: "work.y", group: "UnknownDataset" };
++  assert.ok(matchesSearch("type:UnknownDataset work.x", ud));
++  assert.ok(matchesSearch("work.x type:UnknownDataset", ud));
++  assert.ok(!matchesSearch("type:UnknownDataset work.x", ud2));
++  assert.ok(!matchesSearch("type:Dataset work.x", ud));
++});
++
++test("bare 'type:' and plain queries behave as before", () => {
++  assert.ok(matchesSearch("type:", { label: "type:x", group: "Dataset" }));
++  assert.ok(!matchesSearch("type:", { label: "x", group: "Dataset" }));
++  assert.ok(matchesSearch("data", { label: "x", group: "Dataset" }));
++  assert.ok(matchesSearch("mytype:foo", { label: "mytype:foo", group: "Dataset" }));
++});
++
+ function demo() {
+   const { nodes } = loadRenderModel();
+   const hits = nodes.filter((n) => matchesSearch("macro", n));

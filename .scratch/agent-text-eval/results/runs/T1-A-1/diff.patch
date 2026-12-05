@@ -1,0 +1,296 @@
+diff --git a/src/sas_graph/rules_proc_append.py b/src/sas_graph/rules_proc_append.py
+new file mode 100644
+index 0000000..47481c1
+--- /dev/null
++++ b/src/sas_graph/rules_proc_append.py
+@@ -0,0 +1,128 @@
++"""PROC APPEND rules.
++
++`proc append base=<b> data=<d>;` adds the rows of D to B in place. The graph
++records the same shape PROC SORT uses for an in-place step: the step reads
++DATA= and BASE= (the existing base rows survive) and writes BASE=, and BASE
++depends on DATA. Row counts and variable compatibility (FORCE) are never
++checked -- source only.
++
++Options may come in either order, carry dataset options
++(`base=a(where=(x>1))`), and span lines; only the dataset name is kept.
++"""
++
++import re
++
++from .evidence import EvidenceKind, ResolutionStatus
++from .macro_state import resolve_text
++
++_BASE_RE = re.compile(r"\bbase\s*=\s*([\w.&]+)", re.IGNORECASE)
++_DATA_RE = re.compile(r"\bdata\s*=\s*([\w.&]+)", re.IGNORECASE)
++_PAREN_RE = re.compile(r"\((?:[^()]|\([^()]*\))*\)")
++_MACRO_REF_RE = re.compile(r"&[A-Za-z_]\w*\.?", re.IGNORECASE)
++_UNKNOWN_ID_PREFIXES = ("unknowndataset:", "unknownvariable:", "unknownmacro:")
++_SINGLE_QUOTED_RE = re.compile(r"'(?:''|[^'])*(?:'|$)", re.DOTALL)
++
++
++def _has_macro_ref(text):
++    return bool(_MACRO_REF_RE.search(_SINGLE_QUOTED_RE.sub("", str(text or ""))))
++
++
++def _edge_evidence(ctx, source, raw_names, *endpoint_ids):
++    extractor = source.get("rule", "rules_proc_append")
++    if any(str(i).lower().startswith(_UNKNOWN_ID_PREFIXES) for i in endpoint_ids):
++        return ctx.make_evidence(
++            EvidenceKind.UNKNOWN, ResolutionStatus.UNRESOLVED, extractor, source
++        )
++    if any(_has_macro_ref(raw) for raw in raw_names):
++        return ctx.make_evidence(
++            EvidenceKind.RESOLVED, ResolutionStatus.EXACT, extractor, source
++        )
++    return ctx.make_evidence(
++        EvidenceKind.OBSERVED, ResolutionStatus.EXACT, extractor, source
++    )
++
++
++def _dataset_id(raw, statement, ctx, let_events, rule):
++    """Resolve one BASE=/DATA= token; an unresolved macro variable becomes an
++    UnknownDataset plus a finding rather than a guessed Dataset id."""
++    resolved, unresolved = resolve_text(
++        raw, statement.statement_order, let_events, return_unresolved=True
++    )
++    if not unresolved:
++        return ctx.add_dataset(resolved)
++
++    source = statement.as_source(rule)
++    node_id = ctx.add_unknown_dataset(raw, source)
++    ctx.add_finding(
++        "unresolved_macro_variable_in_data_source",
++        "UNRESOLVED_MACRO_VARIABLE",
++        "WARNING",
++        raw,
++        f"Macro variable in `{raw}` has no value at this statement.",
++        "Define the macro variable earlier, or confirm it is created at "
++        "runtime and therefore out of static scope.",
++        source,
++        affected_nodes=[node_id],
++    )
++    return node_id
++
++
++def apply(block, ctx, let_events, source_order=None):
++    """Record the dependency of BASE= on DATA= for one PROC APPEND block."""
++    opener = block.opener
++    # Blank dataset-option lists so `where=(... data=...)` is not mistaken for
++    # a procedure option.
++    text = _PAREN_RE.sub(lambda m: " " * len(m.group(0)), opener.text)
++
++    base_match = _BASE_RE.search(text)
++    data_match = _DATA_RE.search(text)
++    if base_match is None or data_match is None:
++        # Without BASE= the step is invalid SAS; without DATA= SAS appends
++        # _LAST_, which is not statically knowable. Never guess.
++        source = block.as_source("proc_append_missing_option")
++        missing = "BASE=" if base_match is None else "DATA="
++        ctx.add_finding(
++            "proc_append_missing_option",
++            "UNRESOLVED",
++            "WARNING",
++            opener.text,
++            f"PROC APPEND has no {missing} option; its dependency was not recorded.",
++            "Name both BASE= and DATA= explicitly.",
++            source,
++        )
++        return
++
++    base_raw, data_raw = base_match.group(1), data_match.group(1)
++    base_id = _dataset_id(base_raw, opener, ctx, let_events, "proc_append_base")
++    data_id = _dataset_id(data_raw, opener, ctx, let_events, "proc_append_data")
++
++    step_id = ctx.next_step_id()
++    ctx.add_node(
++        step_id,
++        "Step",
++        f"PROC APPEND {step_id.split(':')[1]}",
++        step_kind="PROC_APPEND",
++        source=block.as_source("proc_append_base"),
++        patterns=[],
++    )
++
++    base_source = block.as_source("proc_append_base")
++    data_source = block.as_source("proc_append_data")
++    raws = (base_raw, data_raw)
++    ctx.add_edge(
++        "reads_dataset", data_id, step_id, data_source,
++        evidence=_edge_evidence(ctx, data_source, (data_raw,), data_id, step_id),
++    )
++    ctx.add_edge(
++        "reads_dataset", base_id, step_id, base_source,
++        evidence=_edge_evidence(ctx, base_source, (base_raw,), base_id, step_id),
++    )
++    ctx.add_edge(
++        "writes_dataset", step_id, base_id, base_source,
++        evidence=_edge_evidence(ctx, base_source, (base_raw,), step_id, base_id),
++    )
++    if base_id != data_id:
++        ctx.add_edge(
++            "depends_on", base_id, data_id, base_source,
++            evidence=_edge_evidence(ctx, base_source, raws, base_id, data_id),
++        )
+diff --git a/src/sas_graph/run_pipeline.py b/src/sas_graph/run_pipeline.py
+index 418f45a..32dca44 100644
+--- a/src/sas_graph/run_pipeline.py
++++ b/src/sas_graph/run_pipeline.py
+@@ -27,6 +27,7 @@ from .rules_libname import apply as apply_libname
+ from .rules_libname import is_libname
+ from .rules_macro_call import apply as apply_macro_call
+ from .rules_macro_call import is_conditional, is_macro_call
++from .rules_proc_append import apply as apply_proc_append
+ from .rules_proc_export import apply as apply_proc_export
+ from .rules_proc_import import apply as apply_proc_import
+ from .rules_proc_sort import apply as apply_proc_sort
+@@ -280,6 +281,8 @@ def _process_file(
+             apply_data_step(block, ctx, events)
+         elif block.proc_name == "sort":
+             apply_proc_sort(block, ctx, events)
++        elif block.proc_name == "append":
++            apply_proc_append(block, ctx, events)
+         elif block.proc_name == "sql":
+             apply_proc_sql(block, ctx, events)
+         elif block.proc_name == "import":
+diff --git a/tests/test_proc_append_rules.py b/tests/test_proc_append_rules.py
+new file mode 100644
+index 0000000..6aa2678
+--- /dev/null
++++ b/tests/test_proc_append_rules.py
+@@ -0,0 +1,120 @@
++"""PROC APPEND rules."""
++
++import conftest  # noqa: F401
++
++from sas_graph import rules_proc_append
++from sas_graph.blocks import group_blocks
++from sas_graph.graph_model import GraphContext
++from sas_graph.macro_state import walk_let_statements
++from sas_graph.statements import split_statements
++
++
++def build(text, file_name="adae.sas"):
++    result = split_statements(text, file_name)
++    blocks, _ = group_blocks(result.statements)
++    events = walk_let_statements(result.statements)
++    ctx = GraphContext(main_programs=[file_name], setup_file="setup.sas", run_id="r1")
++    return blocks, ctx, events
++
++
++def edge_set(ctx):
++    return {(e["type"], e["from"], e["to"]) for e in ctx.edges}
++
++
++def apply_one(text):
++    blocks, ctx, events = build(text)
++    rules_proc_append.apply(blocks[0], ctx, events)
++    return ctx
++
++
++def test_basic_append_edges_and_step():
++    ctx = apply_one("proc append base=work.all data=work.new;\nrun;\n")
++    assert edge_set(ctx) == {
++        ("reads_dataset", "dataset:work.new", "step:001"),
++        ("reads_dataset", "dataset:work.all", "step:001"),
++        ("writes_dataset", "step:001", "dataset:work.all"),
++        ("depends_on", "dataset:work.all", "dataset:work.new"),
++    }
++    step = next(n for n in ctx.nodes if n["type"] == "Step")
++    assert step["step_kind"] == "PROC_APPEND"
++
++
++def test_option_order_case_spacing_and_force_are_handled():
++    ctx = apply_one(
++        "PROC APPEND\n  DATA = work.new\n  BASE = work.all force nowarn;\nRUN;\n"
++    )
++    assert ("depends_on", "dataset:work.all", "dataset:work.new") in edge_set(ctx)
++
++
++def test_dataset_options_are_stripped_from_names():
++    ctx = apply_one(
++        "proc append base=work.all(keep=a b) data=work.new(where=(x > 1 and data=2));\nrun;\n"
++    )
++    datasets = {n["id"] for n in ctx.nodes if n["type"] == "Dataset"}
++    assert datasets == {"dataset:work.all", "dataset:work.new"}
++
++
++def test_one_level_names_use_work_and_libref_map():
++    ctx = apply_one("proc append base=all data=new;\nrun;\n")
++    assert ("depends_on", "dataset:work.all", "dataset:work.new") in edge_set(ctx)
++
++
++def test_resolved_macro_variable_in_names():
++    blocks, ctx, events = build(
++        "%let d=ae;\nproc append base=work.all data=work.&d.;\nrun;\n"
++    )
++    rules_proc_append.apply(blocks[0], ctx, events)
++    assert ("depends_on", "dataset:work.all", "dataset:work.ae") in edge_set(ctx)
++    edge = next(e for e in ctx.edges if e["type"] == "depends_on")
++    assert edge["evidence"]["kind"] == "RESOLVED"
++
++
++def test_unresolved_macro_variable_becomes_unknown_dataset_and_finding():
++    ctx = apply_one("proc append base=work.all data=work.&nope.;\nrun;\n")
++    assert any(n["type"] == "UnknownDataset" for n in ctx.nodes)
++    assert not any("&nope" in n["id"] for n in ctx.nodes if n["type"] == "Dataset")
++    assert any(f["status"] == "UNRESOLVED_MACRO_VARIABLE" for f in ctx.findings)
++
++
++def test_missing_data_option_is_a_finding_not_a_guess():
++    ctx = apply_one("proc append base=work.all;\nrun;\n")
++    assert not ctx.edges
++    assert [f["type"] for f in ctx.findings] == ["proc_append_missing_option"]
++
++
++def test_self_append_has_no_self_dependency():
++    ctx = apply_one("proc append base=work.a data=work.a;\nrun;\n")
++    assert not any(e["type"] == "depends_on" for e in ctx.edges)
++
++
++def test_pipeline_emits_append_edges(tmp_path):
++    from test_run_pipeline import _write_project
++    from sas_graph.run_pipeline import run
++
++    graph = run(
++        _write_project(
++            tmp_path,
++            "data work.a;\nset sdtm.ae;\nrun;\n",
++            "data work.b;\nset sdtm.dm;\nrun;\nproc append base=work.a data=work.b;\nrun;\n",
++        ),
++        run_id="append",
++    )
++    assert graph["run_status"] == "COMPLETE"
++    assert any(
++        e["type"] == "depends_on"
++        and e["from"] == "dataset:work.a" and e["to"] == "dataset:work.b"
++        for e in graph["edges"]
++    )
++    assert any(n.get("step_kind") == "PROC_APPEND" for n in graph["nodes"])
++
++
++def demo():
++    for name, value in sorted(globals().items()):
++        if name.startswith("test_") and callable(value) and "tmp_path" not in value.__code__.co_varnames[:1]:
++            value()
++            print(f"ok  {name}")
++    print("proc append rules: all checks passed")
++
++
++if __name__ == "__main__":
++    demo()
+diff --git a/tests/test_repo_invariants.py b/tests/test_repo_invariants.py
+index e9a952e..7668cdc 100644
+--- a/tests/test_repo_invariants.py
++++ b/tests/test_repo_invariants.py
+@@ -158,7 +158,9 @@ def test_rule_modules_import_no_new_rule_modules():
+ # Macro bodies re-dispatch their blocks in rules_macro_call, guarded by
+ # repeated `proc_name not in {...}` sets. A PROC kind dispatched at top level
+ # but missing there degrades to evidence-only inside macros.
+-_TOP_LEVEL_ONLY_PROCS = {"export"}  # baseline gap
++# export is the baseline gap; append joins it (macro-body wiring would need a new
++# rules_macro_call -> rules_proc_append import, which the isolation test forbids).
++_TOP_LEVEL_ONLY_PROCS = {"export", "append"}
+ 
+ 
+ def test_macro_bodies_support_the_top_level_proc_kinds():

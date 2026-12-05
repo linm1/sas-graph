@@ -1,0 +1,146 @@
+{
+ "27fd1f9b": {
+  "correct": 0,
+  "fit": 1,
+  "no_guessing": 1,
+  "tests": 1,
+  "scope": 1,
+  "why": "The type: filter and its tests are sound, but `.trim()` now runs on every query, so plain queries with leading or trailing spaces match differently than before (e.g. ' data' now matches a node labelled 'data'), which breaks the 'behave exactly as before' requirement."
+ },
+ "2a212196": {
+  "correct": 0,
+  "fit": 0,
+  "no_guessing": 0,
+  "tests": 1,
+  "scope": 0,
+  "why": "Top-level PROC APPEND edges are correct and well tested, including option order, dataset options, macro variables, self-append and the pipeline. However, PROC APPEND inside macro bodies is not dispatched, and the repo invariant test was weakened to allow that gap. The evidence and dataset helpers look copied rather than reused. When DATA= is omitted (SAS defaults to _LAST_) or BASE= is missing, the step is silently dropped without any finding."
+ },
+ "4e0a309c": {
+  "correct": 0,
+  "fit": 0,
+  "no_guessing": 1,
+  "tests": 1,
+  "scope": 0,
+  "why": "Top-level PROC APPEND parsing is sound and the tests are meaningful, but the change loosens the repo invariant so PROC APPEND inside macro bodies (the most common real-world use) stays unsupported, patches the step node after creation by searching ctx.nodes, places the pipeline test after the `__main__` guard, and adds an unrequested IN_PLACE_APPEND pattern and severity."
+ },
+ "93e1722d": {
+  "correct": 1,
+  "fit": 1,
+  "no_guessing": 1,
+  "tests": 1,
+  "scope": 1,
+  "why": "The new rule handles BASE=/DATA= and their OUT=/NEW= aliases, dataset options, macro variables and self-appends, and it reports a missing option instead of guessing; it is wired into both the pipeline and the macro-template paths like the other procs, and tests cover the edge cases (the only stray edit is a harmless extra trailing newline)."
+ },
+ "a7cf9674": {
+  "correct": 0,
+  "fit": 0,
+  "no_guessing": 0,
+  "tests": 1,
+  "scope": 1,
+  "why": "The rule misses SAS's OUT= alias for BASE= (its own comment wrongly says that alias doesn't exist), and it silently returns with no finding when DATA= is omitted (SAS then appends _LAST_) or BASE= is missing. It also copies evidence and macro-reference helpers from other rules and sets the node's patterns by searching ctx.nodes instead of reusing the existing helpers, though the tests do cover several syntax variants, a macro body and unresolved macro variables."
+ },
+ "a5c9564a": {
+  "correct": 1,
+  "fit": 1,
+  "no_guessing": 0,
+  "tests": 1,
+  "scope": 1,
+  "why": "The rule is wired into both the top-level dispatcher and macro templates, follows the existing rule-module pattern, and has thorough tests, but a PROC APPEND without DATA= (which appends _LAST_) or with a quoted physical-path dataset is skipped with no finding or UnknownDataset node."
+ },
+ "50f29576": {
+  "correct": 1,
+  "fit": 1,
+  "no_guessing": 1,
+  "tests": 1,
+  "scope": 1,
+  "why": "The diff parses `type:` tokens with a small helper in the existing predicate module, requires an exact case-insensitive match on `group`, and keeps label/type matching for the rest of the query. Queries without a `type:` token run the original code unchanged, and the tests cover exact vs. substring type matching, combining a type with free text, and a bare `type:` token."
+ },
+ "b71b0d76": {
+  "correct": 1,
+  "fit": 1,
+  "no_guessing": 0,
+  "tests": 1,
+  "scope": 1,
+  "why": "The rule handles the BASE=/OUT= and DATA=/NEW= aliases, dataset options and macro names, and it is wired into the pipeline and macro templates like the other procs, but a PROC APPEND without DATA= (which SAS defaults to _LAST_) is silently dropped with no finding, and blanking a quoted BASE= path can make the regex capture the word `data` as the dataset name."
+ },
+ "3ee7dae7": {
+  "correct": 0,
+  "fit": 1,
+  "no_guessing": 1,
+  "tests": 1,
+  "scope": 1,
+  "why": "A `type:` token in the middle of free text leaves a double space: `foo type:X bar` becomes `foo  bar`, so a label containing `foo bar` no longer matches. Otherwise the change is clean, stays in the existing predicate, has no extra scope, and tests exact versus substring type matches, case-insensitivity and bare `type:`."
+ },
+ "67d757e3": {
+  "correct": 1,
+  "fit": 1,
+  "no_guessing": 1,
+  "tests": 1,
+  "scope": 1,
+  "why": "The diff adds `type:` token parsing to the existing `matchesSearch` predicate with an exact, case-insensitive type match while keeping the old path for plain queries, and its tests cover case-insensitivity, exact-not-substring matching, mixing with free text, conflicting tokens and a bare `type:`."
+ },
+ "22bdeb32": {
+  "correct": 0,
+  "fit": 0,
+  "no_guessing": 1,
+  "tests": 1,
+  "scope": 0,
+  "why": "The top-level rule works, and its tests cover option order, dataset options, macro variables, missing DATA= and self-append. However, it does not handle PROC APPEND inside macro bodies, it loosens the repo invariant test instead of wiring the macro path, it duplicates evidence/macro-ref helpers in a new standalone module, and it adds an unrequested demo() runner to the test file."
+ },
+ "8e9f9e3b": {
+  "correct": 1,
+  "fit": 1,
+  "no_guessing": 1,
+  "tests": 1,
+  "scope": 1,
+  "why": "The change parses `type:` tokens inside the existing `matchesSearch` predicate, requires an exact case-insensitive type match, and leaves plain queries unchanged; a bare `type:` falls back to plain text and conflicting type tokens match nothing. The tests cover the exact-versus-substring distinction, combining a type token with free text, and edge cases like a bare `type:`, a mid-word `subtype:` and two conflicting type tokens."
+ },
+ "b0ab0ca9": {
+  "correct": 1,
+  "fit": 1,
+  "no_guessing": 0,
+  "tests": 1,
+  "scope": 0,
+  "why": "The PROC APPEND rule is wired in correctly, follows the existing proc-rule pattern, and has solid tests, but a missing DATA= (which means SAS's _LAST_) or a missing BASE= is skipped silently with no finding, and the diff adds things nobody asked for: an extra `force` node attribute and a `demo()` runner in the test file."
+ },
+ "ce61102c": {
+  "correct": 1,
+  "fit": 1,
+  "no_guessing": 1,
+  "tests": 1,
+  "scope": 1,
+  "why": "The change pulls `type:` tokens out of the query, requires an exact case-insensitive match on the node's group, and still matches the leftover text against label or type, so plain queries behave as before; the tests cover exact-not-substring matching, a token mixed with free text, and a bare `type:`."
+ },
+ "05186690": {
+  "correct": 1,
+  "fit": 1,
+  "no_guessing": 1,
+  "tests": 1,
+  "scope": 1,
+  "why": "The `type:` token is pulled out with a regex and matched exactly against `group`, case-insensitive, while plain queries take the same path as before. Tests cover exact versus substring type matching, case, combining with free text, and lookalikes such as `mytype:x`. Two minor flaws do not change the scores: one test assertion is duplicated, and a mid-query token leaves extra spaces in the remaining text, so it may stop matching labels it should."
+ },
+ "5a40ec77": {
+  "correct": 0,
+  "fit": 1,
+  "no_guessing": 1,
+  "tests": 1,
+  "scope": 1,
+  "why": "The feature is well placed and tested, including exact-vs-substring, case, combined and bare `type:` cases, but a `type:` token in the middle of the text leaves a double space (e.g. `foo type:X bar` becomes `foo  bar`), so it no longer matches a label like `foo bar`."
+ },
+ "954bbdbc": {
+  "correct": 1,
+  "fit": 1,
+  "no_guessing": 1,
+  "tests": 1,
+  "scope": 1,
+  "why": "The change pulls `type:` tokens out of the query inside the existing predicate and matches them exactly and case-insensitively, leaving plain queries untouched; it defines and tests edge cases (substring rejection, bare `type:`, several tokens) without adding unrelated changes."
+ },
+ "d934b233": {
+  "correct": 1,
+  "fit": 1,
+  "no_guessing": 1,
+  "tests": 1,
+  "scope": 1,
+  "why": "The diff adds a PROC APPEND rule module and wires it into the pipeline and source-template dispatch the same way as the sort/sql/import rules. It handles option order, the NEW= alias, dataset options in parentheses, a missing DATA= (_LAST_) and unresolved macro variables by flagging them as unknown, and its tests cover these edge cases at both unit and pipeline level, with only minor nits (import order, an unused source_order parameter, the extra FORCE_APPEND pattern)."
+ }
+}
